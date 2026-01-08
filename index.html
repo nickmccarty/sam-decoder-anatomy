@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Segment Anything Model – Activation Mechanics</title>
+
+  <!-- Inconsolata Font -->
+  <link href="https://fonts.googleapis.com/css2?family=Inconsolata:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <!-- D3 CDN -->
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --ink: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 80px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inconsolata", monospace;
+      line-height: 1.6;
+    }
+
+    h1 {
+      font-size: clamp(1.8rem, 4vw, 2.4rem);
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      font-size: clamp(1.3rem, 3.5vw, 1.6rem);
+      margin-top: 64px;
+      padding-bottom: 6px;
+      border-bottom: 2px solid #e2e8f0;
+    }
+
+    .section {
+      max-width: 1100px;
+      margin: 0 auto 64px auto;
+    }
+
+    .explanation {
+      font-size: clamp(0.95rem, 2.8vw, 1.05rem);
+      margin: 20px 0 28px;
+      color: var(--ink);
+    }
+
+    .term {
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+      border-bottom: 1px dashed var(--accent);
+      white-space: nowrap;
+    }
+
+    .diagram {
+      background: white;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.08);
+      overflow-x: auto;
+    }
+
+    svg {
+      width: 100%;
+      height: auto;
+      min-width: 320px;
+    }
+
+    /* Modal */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.6);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 16px;
+    }
+
+    .modal {
+      background: white;
+      width: 100%;
+      max-width: 520px;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 30px 60px rgba(0,0,0,0.35);
+    }
+
+    .modal h3 {
+      margin-top: 0;
+      font-size: 1.25rem;
+    }
+
+    .modal p {
+      font-size: 0.95rem;
+      color: var(--ink);
+    }
+
+    .close-btn {
+      margin-top: 20px;
+      padding: 10px 16px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: white;
+      font-size: 0.95rem;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    .label {
+      font-size: 13px;
+      fill: var(--ink);
+      text-anchor: middle;
+      font-weight: 600;
+    }
+
+    .small-label {
+      font-size: 12px;
+      fill: var(--muted);
+      text-anchor: middle;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Segment Anything Model: Activation & Feature Mechanics</h1>
+
+  <!-- SECTION 1 -->
+  <div class="section">
+    <h2>1. Image Encoder Feature Activations</h2>
+    <p class="explanation">
+      The <span class="term" data-term="image_tokens">image tokens</span> produced by the ViT
+      image encoder are reshaped into a spatial grid. Each spatial location contains a
+      high-dimensional vector of <span class="term" data-term="channels">feature channels</span>
+      encoding semantic information.
+    </p>
+    <div class="diagram">
+      <svg id="encoderDiagram" viewBox="0 0 700 280"></svg>
+    </div>
+  </div>
+
+  <!-- SECTION 2 -->
+  <div class="section">
+    <h2>2. Prompt & Mask Tokens in the Decoder</h2>
+    <p class="explanation">
+      The decoder receives <span class="term" data-term="prompt_tokens">prompt tokens</span>,
+      learned <span class="term" data-term="mask_tokens">mask tokens</span>, and dense image tokens.
+      A transformer allows all tokens to attend to each other.
+    </p>
+    <div class="diagram">
+      <svg id="tokenDiagram" viewBox="0 0 700 260"></svg>
+    </div>
+  </div>
+
+  <!-- SECTION 3 -->
+  <div class="section">
+    <h2>3. Hypernetwork Channel Selection</h2>
+    <p class="explanation">
+      Each mask token is passed through a
+      <span class="term" data-term="hypernetwork">hypernetwork</span>,
+      producing per-channel weights that select which features contribute to the mask.
+    </p>
+    <div class="diagram">
+      <svg id="hyperDiagram" viewBox="0 0 700 260"></svg>
+    </div>
+  </div>
+
+  <!-- SECTION 4 -->
+  <div class="section">
+    <h2>4. Channel-wise Dot Product → Mask</h2>
+    <p class="explanation">
+      The final mask is synthesized by a
+      <span class="term" data-term="dot_product">channel-wise dot product</span>
+      between image features and mask-specific weights.
+    </p>
+    <div class="diagram">
+      <svg id="maskDiagram" viewBox="0 0 700 300"></svg>
+    </div>
+  </div>
+
+  <!-- MODAL -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal">
+      <h3 id="modalTitle"></h3>
+      <p id="modalContent"></p>
+      <button class="close-btn" id="closeModal">Close</button>
+    </div>
+  </div>
+
+  <script>
+    /* Term explanations */
+    const termInfo = {
+      image_tokens: {
+        title: "Image Tokens",
+        content: "Vectors produced by the ViT image encoder, each corresponding to a fixed spatial patch of the input image."
+      },
+      channels: {
+        title: "Feature Channels",
+        content: "Individual dimensions of the embedding vector, acting as learned semantic basis functions."
+      },
+      prompt_tokens: {
+        title: "Prompt Tokens",
+        content: "Sparse embeddings encoding user input such as points or bounding boxes."
+      },
+      mask_tokens: {
+        title: "Mask Tokens",
+        content: "Learned query tokens that drive the generation of segmentation masks."
+      },
+      hypernetwork: {
+        title: "Hypernetwork",
+        content: "A small MLP that maps mask tokens to per-channel weights used for mask synthesis."
+      },
+      dot_product: {
+        title: "Channel-wise Dot Product",
+        content: "A per-pixel inner product between image feature channels and mask weights, producing mask logits."
+      }
+    };
+
+    document.querySelectorAll(".term").forEach(el => {
+      el.onclick = () => {
+        const key = el.dataset.term;
+        document.getElementById("modalTitle").textContent = termInfo[key].title;
+        document.getElementById("modalContent").textContent = termInfo[key].content;
+        document.getElementById("modalOverlay").style.display = "flex";
+      };
+    });
+
+    document.getElementById("closeModal").onclick = () => {
+      document.getElementById("modalOverlay").style.display = "none";
+    };
+
+    /* Diagram 1: Feature Grid */
+    const enc = d3.select("#encoderDiagram");
+    const gridSize = 6;
+    const cell = 40;
+
+    for (let y = 0; y < gridSize; y++) {
+      for (let x = 0; x < gridSize; x++) {
+        enc.append("rect")
+          .attr("x", 80 + x * cell)
+          .attr("y", 40 + y * cell)
+          .attr("width", cell - 4)
+          .attr("height", cell - 4)
+          .attr("rx", 6)
+          .attr("fill", "#93c5fd");
+      }
+    }
+
+    enc.append("text")
+      .attr("x", 200)
+      .attr("y", 24)
+      .attr("class", "label")
+      .text("Image Feature Grid (H′ × W′)");
+
+    enc.append("text")
+      .attr("x", 520)
+      .attr("y", 140)
+      .attr("class", "small-label")
+      .text("Each cell = C-channel vector");
+
+    /* Diagram 2: Tokens */
+    const tok = d3.select("#tokenDiagram");
+
+    const drawToken = (x, y, label, color) => {
+      tok.append("rect")
+        .attr("x", x)
+        .attr("y", y)
+        .attr("width", 90)
+        .attr("height", 40)
+        .attr("rx", 10)
+        .attr("fill", color);
+
+      tok.append("text")
+        .attr("x", x + 45)
+        .attr("y", y + 26)
+        .attr("class", "label")
+        .text(label);
+    };
+
+    drawToken(80, 60, "Image", "#93c5fd");
+    drawToken(200, 60, "Prompt", "#86efac");
+    drawToken(320, 60, "Mask", "#fca5a5");
+    drawToken(440, 60, "IoU", "#fde68a");
+
+    tok.append("text")
+      .attr("x", 350)
+      .attr("y", 160)
+      .attr("class", "small-label")
+      .text("Joint attention via decoder transformer");
+
+    /* Diagram 3: Hypernetwork */
+    const hyp = d3.select("#hyperDiagram");
+
+    hyp.append("rect")
+      .attr("x", 80)
+      .attr("y", 80)
+      .attr("width", 120)
+      .attr("height", 50)
+      .attr("rx", 10)
+      .attr("fill", "#fca5a5");
+
+    hyp.append("rect")
+      .attr("x", 300)
+      .attr("y", 80)
+      .attr("width", 160)
+      .attr("height", 50)
+      .attr("rx", 10)
+      .attr("fill", "#c7d2fe");
+
+    hyp.append("text").attr("x", 140).attr("y", 112).attr("class", "label").text("Mask Token");
+    hyp.append("text").attr("x", 380).attr("y", 112).attr("class", "label").text("Channel Weights");
+
+    /* Diagram 4: Mask synthesis */
+    const mask = d3.select("#maskDiagram");
+
+    mask.append("rect")
+      .attr("x", 80)
+      .attr("y", 60)
+      .attr("width", 160)
+      .attr("height", 120)
+      .attr("rx", 14)
+      .attr("fill", "#93c5fd");
+
+    mask.append("rect")
+      .attr("x", 300)
+      .attr("y", 90)
+      .attr("width", 120)
+      .attr("height", 60)
+      .attr("rx", 14)
+      .attr("fill", "#fca5a5");
+
+    mask.append("rect")
+      .attr("x", 500)
+      .attr("y", 60)
+      .attr("width", 120)
+      .attr("height", 120)
+      .attr("rx", 14)
+      .attr("fill", "#86efac");
+
+    mask.append("text").attr("x", 160).attr("y", 130).attr("class", "label").text("Image Features");
+    mask.append("text").attr("x", 360).attr("y", 125).attr("class", "label").text("Weights");
+    mask.append("text").attr("x", 560).attr("y", 130).attr("class", "label").text("Mask");
+  </script>
+
+</body>
+</html>
